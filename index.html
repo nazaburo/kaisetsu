@@ -34,6 +34,7 @@
   header { display: flex; align-items: center; gap: 12px; padding: 16px 20px; }
   header h1 { margin: 0; font-size: 26px; user-select: none; -webkit-user-select: none; }
   header .spacer { flex: 1; }
+  .ver { color: var(--sub); font-size: 14px; }
   main { flex: 1; overflow-y: auto; padding: 0 20px 24px; }
   button { font: inherit; border: none; border-radius: 16px; cursor: pointer; }
   .big { display: block; width: 100%; padding: 22px; font-size: 24px; font-weight: 700; }
@@ -63,6 +64,17 @@
   .error { color: var(--danger); font-size: 20px; line-height: 1.6; }
   #viewer { flex: 1; width: 100%; border: none; background: #fff; }
   .viewer-bar { display: flex; align-items: center; padding: 8px 12px; background: var(--bg); }
+  .crop-area { flex: 1; display: flex; align-items: center; justify-content: center; padding: 16px; min-height: 0; background: #222; overflow: hidden; }
+  .crop-wrap { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .crop-wrap img { display: block; max-width: calc(100vw - 32px); max-height: calc(100vh - 200px); pointer-events: none; }
+  .crop-box { position: absolute; border: 3px solid #fff; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); cursor: move; }
+  .crop-box .h { position: absolute; width: 44px; height: 44px; margin: -22px; }
+  .crop-box .h::after { content: ""; position: absolute; left: 12px; top: 12px; width: 20px; height: 20px;
+    background: #fff; border-radius: 50%; box-shadow: 0 0 4px rgba(0,0,0,.5); }
+  .crop-box .nw { left: 0; top: 0; } .crop-box .ne { left: 100%; top: 0; }
+  .crop-box .sw { left: 0; top: 100%; } .crop-box .se { left: 100%; top: 100%; }
+  .crop-bar { padding: 12px 16px; background: #222; }
+  .crop-bar .hint { color: #ccc; text-align: center; margin: 0 0 10px; }
   label.field { display: block; margin: 16px 0 6px; font-weight: 700; }
   input[type=text], input[type=password] { width: 100%; font-size: 17px; padding: 12px; border: 1px solid #ccc; border-radius: 10px; }
 </style>
@@ -73,6 +85,7 @@
 <section id="home" class="screen active">
   <header>
     <h1 id="title">📷 かいせつ</h1>
+    <span class="ver">v1.2（12/14 トリミング）</span>
     <div class="spacer"></div>
     <button class="ghost" id="historyBtn">まえの解説</button>
   </header>
@@ -89,6 +102,26 @@
       <button class="big primary" id="sendBtn" disabled>解説してもらう</button>
     </div>
   </main>
+</section>
+
+<!-- トリミング -->
+<section id="cropScreen" class="screen">
+  <div class="crop-area">
+    <div class="crop-wrap" id="cropWrap">
+      <img id="cropImg" alt="">
+      <div class="crop-box" id="cropBox">
+        <div class="h nw" data-h="nw"></div><div class="h ne" data-h="ne"></div>
+        <div class="h sw" data-h="sw"></div><div class="h se" data-h="se"></div>
+      </div>
+    </div>
+  </div>
+  <div class="crop-bar">
+    <p class="hint">白いまるを動かして、問題のところだけをかこんでね</p>
+    <div class="row">
+      <button class="big secondary" id="cropCancelBtn">とりなおす</button>
+      <button class="big primary" id="cropOkBtn">これでOK</button>
+    </div>
+  </div>
 </section>
 
 <!-- 生成中 -->
@@ -210,19 +243,24 @@
   }
 
   // ---------- 画像 ----------
-  async function resize(file) {
+  function loadImage(file) {
     const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((res, rej) => {
-        const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url;
-      });
-      const scale = Math.min(1, MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
-      const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
-      const c = document.createElement("canvas"); c.width = w; c.height = h;
-      c.getContext("2d").drawImage(img, 0, 0, w, h);
-      const dataUrl = c.toDataURL("image/jpeg", 0.85);
-      return { url: dataUrl, b64: dataUrl.split(",")[1] };
-    } finally { URL.revokeObjectURL(url); }
+    return new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res({ img: i, url });
+      i.onerror = () => { URL.revokeObjectURL(url); rej(new Error("load")); };
+      i.src = url;
+    });
+  }
+
+  // 元画像の (sx,sy,sw,sh) を切り出して、長辺 MAX_EDGE 以下の JPEG にする
+  function cropToJpeg(img, sx, sy, sw, sh) {
+    const scale = Math.min(1, MAX_EDGE / Math.max(sw, sh));
+    const w = Math.round(sw * scale), h = Math.round(sh * scale);
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    c.getContext("2d").drawImage(img, sx, sy, sw, sh, 0, 0, w, h);
+    const dataUrl = c.toDataURL("image/jpeg", 0.85);
+    return { url: dataUrl, b64: dataUrl.split(",")[1] };
   }
 
   function renderThumbs() {
@@ -241,13 +279,76 @@
 
   $("cameraBtn").onclick = () => $("cameraInput").click();
   $("pickBtn").onclick = () => $("fileInput").click();
-  $("cameraInput").onchange = $("fileInput").onchange = async (e) => {
+  $("cameraInput").onchange = $("fileInput").onchange = (e) => {
     const files = [...e.target.files].slice(0, 4 - images.length);
     e.target.value = "";
-    for (const f of files) {
-      try { images.push(await resize(f)); } catch { /* 読めない画像は無視 */ }
+    cropQueue.push(...files);
+    if (!cropping) nextCrop();
+  };
+
+  // ---------- トリミング ----------
+  let cropQueue = [], cropping = null;   // cropping = {img, url}
+  let box = null;                        // 表示上の座標 {x, y, w, h}
+  const MIN = 40;
+
+  async function nextCrop() {
+    const file = cropQueue.shift();
+    if (!file) { cropping = null; renderThumbs(); show("home"); return; }
+    try { cropping = await loadImage(file); } catch { nextCrop(); return; }
+    const el = $("cropImg");
+    el.src = cropping.url;
+    show("cropScreen");
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const W = el.clientWidth, H = el.clientHeight;
+    box = { x: W * 0.05, y: H * 0.05, w: W * 0.9, h: H * 0.9 };
+    drawBox();
+  }
+
+  function drawBox() {
+    const b = $("cropBox").style;
+    b.left = box.x + "px"; b.top = box.y + "px"; b.width = box.w + "px"; b.height = box.h + "px";
+  }
+
+  let drag = null;
+  $("cropWrap").addEventListener("pointerdown", (e) => {
+    const h = e.target.dataset?.h || (e.target.closest("#cropBox") ? "move" : null);
+    if (!h) return;
+    e.preventDefault();
+    $("cropWrap").setPointerCapture(e.pointerId);
+    drag = { h, px: e.clientX, py: e.clientY, start: { ...box } };
+  });
+  $("cropWrap").addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const W = $("cropImg").clientWidth, H = $("cropImg").clientHeight;
+    const dx = e.clientX - drag.px, dy = e.clientY - drag.py, s0 = drag.start;
+    let { x, y, w, h } = s0;
+    if (drag.h === "move") {
+      x = Math.min(Math.max(0, s0.x + dx), W - w);
+      y = Math.min(Math.max(0, s0.y + dy), H - h);
+    } else {
+      let l = s0.x, t = s0.y, r = s0.x + s0.w, btm = s0.y + s0.h;
+      if (drag.h.includes("w")) l = Math.min(Math.max(0, l + dx), r - MIN);
+      if (drag.h.includes("e")) r = Math.max(Math.min(W, r + dx), l + MIN);
+      if (drag.h.includes("n")) t = Math.min(Math.max(0, t + dy), btm - MIN);
+      if (drag.h.includes("s")) btm = Math.max(Math.min(H, btm + dy), t + MIN);
+      x = l; y = t; w = r - l; h = btm - t;
     }
-    renderThumbs();
+    box = { x, y, w, h }; drawBox();
+  });
+  const endDrag = () => { drag = null; };
+  $("cropWrap").addEventListener("pointerup", endDrag);
+  $("cropWrap").addEventListener("pointercancel", endDrag);
+
+  $("cropOkBtn").onclick = () => {
+    const el = $("cropImg"), img = cropping.img;
+    const k = img.naturalWidth / el.clientWidth;
+    images.push(cropToJpeg(img, box.x * k, box.y * k, box.w * k, box.h * k));
+    URL.revokeObjectURL(cropping.url);
+    nextCrop();
+  };
+  $("cropCancelBtn").onclick = () => {
+    URL.revokeObjectURL(cropping.url);
+    nextCrop();
   };
 
   // ---------- API ----------
