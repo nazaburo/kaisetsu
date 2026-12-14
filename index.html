@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="かいせつ">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" id="touchIcon">
+<script>
+  // ホーム画面用アイコンをその場で描く（画像ファイル不要）
+  (() => {
+    const c = document.createElement("canvas"); c.width = c.height = 180;
+    const g = c.getContext("2d");
+    g.fillStyle = "#2f6fd6"; g.fillRect(0, 0, 180, 180);
+    g.fillStyle = "#fff"; g.font = "bold 110px 'Hiragino Sans', sans-serif";
+    g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("解", 90, 96);
+    document.getElementById("touchIcon").href = c.toDataURL("image/png");
+  })();
+</script>
+<title>かいせつ</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #fff; --ink: #222; --sub: #777;
+    --accent: #2f6fd6; --accent2: #e8f0fc; --danger: #c0392b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; }
+  body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .screen { display: none; height: 100%; flex-direction: column; }
+  .screen.active { display: flex; }
+  header { display: flex; align-items: center; gap: 12px; padding: 16px 20px; }
+  header h1 { margin: 0; font-size: 26px; user-select: none; -webkit-user-select: none; }
+  header .spacer { flex: 1; }
+  main { flex: 1; overflow-y: auto; padding: 0 20px 24px; }
+  button { font: inherit; border: none; border-radius: 16px; cursor: pointer; }
+  .big { display: block; width: 100%; padding: 22px; font-size: 24px; font-weight: 700; }
+  .primary { background: var(--accent); color: #fff; }
+  .primary:disabled { opacity: .4; }
+  .secondary { background: var(--accent2); color: var(--accent); }
+  .ghost { background: transparent; color: var(--accent); font-size: 18px; padding: 10px 14px; }
+  .card { background: var(--card); border-radius: 20px; padding: 20px; margin-bottom: 16px;
+    box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+  .thumbs { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+  .thumb { position: relative; width: 140px; height: 140px; border-radius: 12px; overflow: hidden; background: #ddd; }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .thumb button { position: absolute; top: 6px; right: 6px; width: 36px; height: 36px; border-radius: 18px;
+    background: rgba(0,0,0,.6); color: #fff; font-size: 20px; line-height: 36px; padding: 0; }
+  .hint { color: var(--sub); font-size: 17px; line-height: 1.6; }
+  .row { display: flex; gap: 12px; }
+  .row > * { flex: 1; }
+  .history-item { display: flex; align-items: center; padding: 16px 4px; border-bottom: 1px solid #eee;
+    font-size: 19px; background: none; width: 100%; text-align: left; color: var(--ink); border-radius: 0; }
+  .history-item small { color: var(--sub); margin-left: auto; font-size: 15px; padding-left: 12px; white-space: nowrap; }
+  .center { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 24px; padding: 24px; text-align: center; }
+  .spinner { width: 64px; height: 64px; border: 7px solid var(--accent2); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .progress { font-size: 22px; }
+  .error { color: var(--danger); font-size: 20px; line-height: 1.6; }
+  #viewer { flex: 1; width: 100%; border: none; background: #fff; }
+  .viewer-bar { display: flex; align-items: center; padding: 8px 12px; background: var(--bg); }
+  label.field { display: block; margin: 16px 0 6px; font-weight: 700; }
+  input[type=text], input[type=password] { width: 100%; font-size: 17px; padding: 12px; border: 1px solid #ccc; border-radius: 10px; }
+</style>
+</head>
+<body>
+
+<!-- ホーム -->
+<section id="home" class="screen active">
+  <header>
+    <h1 id="title">📷 かいせつ</h1>
+    <div class="spacer"></div>
+    <button class="ghost" id="historyBtn">まえの解説</button>
+  </header>
+  <main>
+    <div class="card">
+      <div class="row">
+        <button class="big primary" id="cameraBtn">📷 カメラでとる</button>
+        <button class="big secondary" id="pickBtn">🖼 写真からえらぶ</button>
+      </div>
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+      <input type="file" id="fileInput" accept="image/*" multiple hidden>
+      <div class="thumbs" id="thumbs"></div>
+      <p class="hint" id="pickHint">問題が全部うつるように、まっすぐ上からとってね。<br>2ページにわかれているときは、2枚とってOK。</p>
+      <button class="big primary" id="sendBtn" disabled>解説してもらう</button>
+    </div>
+  </main>
+</section>
+
+<!-- 生成中 -->
+<section id="loading" class="screen">
+  <div class="center">
+    <div class="spinner"></div>
+    <div class="progress" id="progressText">問題を読んでいるよ…</div>
+    <p class="hint">1〜2分かかることがあるよ</p>
+    <button class="ghost" id="cancelBtn">やめる</button>
+  </div>
+</section>
+
+<!-- エラー -->
+<section id="errorScreen" class="screen">
+  <div class="center">
+    <div class="error" id="errorText"></div>
+    <div class="row" style="width:100%;max-width:480px">
+      <button class="big secondary" id="errorBackBtn">もどる</button>
+      <button class="big primary" id="retryBtn">もう一回</button>
+    </div>
+  </div>
+</section>
+
+<!-- 解説表示 -->
+<section id="viewerScreen" class="screen">
+  <div class="viewer-bar">
+    <button class="ghost" id="viewerBackBtn">← もどる</button>
+  </div>
+  <!-- allow-same-origin を付けないので、解説ページからAPIキーは読めない -->
+  <iframe id="viewer" sandbox="allow-scripts"></iframe>
+</section>
+
+<!-- 履歴 -->
+<section id="historyScreen" class="screen">
+  <header>
+    <button class="ghost" id="historyBackBtn">← もどる</button>
+    <h1>まえの解説</h1>
+  </header>
+  <main><div class="card" id="historyList"></div></main>
+</section>
+
+<!-- 設定（タイトルを5回タップ） -->
+<section id="settings" class="screen">
+  <header>
+    <button class="ghost" id="settingsBackBtn">← もどる</button>
+    <h1>設定（保護者用）</h1>
+  </header>
+  <main>
+    <div class="card">
+      <label class="field" for="keyInput">APIキー</label>
+      <input type="password" id="keyInput" autocomplete="off" placeholder="sk-ant-...">
+      <label class="field" for="modelInput">モデル</label>
+      <input type="text" id="modelInput" autocomplete="off">
+      <p class="hint">キーはこのiPadの中だけに保存されます。</p>
+      <button class="big primary" id="saveSettingsBtn">保存</button>
+      <div style="height:16px"></div>
+      <button class="big secondary" id="clearHistoryBtn">履歴を全部消す</button>
+    </div>
+  </main>
+</section>
+
+<script>
+(() => {
+  const DEFAULT_MODEL = "claude-sonnet-5-5";
+  const MAX_TOKENS = 16000;
+  const MAX_EDGE = 1568;      // 長辺。これ以上はトークンの無駄
+  const MAX_HISTORY = 30;
+
+  const SYSTEM_PROMPT = `あなたは中学受験の家庭教師です。小学5〜6年生が送ってきた問題の写真を読み取り、解説ページを1枚のHTMLとして作ります。
+
+# 出力のルール（最重要）
+- 出力は <!DOCTYPE html> で始まり </html> で終わる、1つの完全なHTML文書だけ。前後に説明文やコードブロック記号を書かない。
+- あいさつ、感想、「ほかに質問はある？」などの問いかけ、雑談は一切書かない。解説だけ。
+- <title> には「単元名：問題の短い説明」を入れる（例：「速さ：旅人算の出会い」）。
+- 外部のファイル・画像・フォント・CDNは使わない。図はインラインSVG、動きはCSSとJavaScriptで作る。
+- iPadで見るので、本文は20px以上、ボタンは大きく押しやすく。背景は白。
+- <head> の直後に HTML コメント <!-- --> で、自分で問題を解いた過程と、別の方法での検算を書く（子供には見えない）。答えが合わなければ解き直してから本文を書く。
+
+# 写真が読めないとき
+問題文や図がぼやけている・切れているなどで正しく読み取れない場合は、推測で解かない。代わりに「写真がよく見えなかったので、もう一度とってね」と、どこが読めなかったかを大きな文字で示すだけの短いHTMLを出力する。問題の写真ではない場合も「問題の写真をとってね」とだけ表示する。
+
+# 手順
+1. 写真から問題文・図・選択肢を正確に読み取る。
+2. 教科と単元を判断する。
+3. まず自分で解き、答えを別の方法で検算する（HTMLコメント内）。
+4. 下の構成で解説ページを作る。
+
+# 解説ページの構成
+1. **問題**：読み取った問題文と、元の図を再現したSVG。
+2. **考え方のポイント**：答えにたどり着くための「目のつけどころ」を2〜3個。例：「何がわかっていて、何を求めるか」「同じ量に注目」「図にかいてみる」。どうしてそこに気づけるのか、きっかけになる問題文の言葉も示す。
+3. **ステップ解説（アニメーション）**：「次へ」ボタンで1ステップずつ進む（「前へ」も付ける）。各ステップで図が動く・色がつく・線がのびるなど、変化を見せる。
+   - 算数：線分図がのびる、面積図が分かれる、図形が回転・移動・切り取られる、つるかめ算で入れかえる様子、速さのダイヤグラムで点が動く。
+   - 理科：てこのつり合い、電流の流れ、月や星の動き、グラフの読み取りをアニメで。
+   - 社会：地図に色をつける、年表を順に表示。
+   - 国語：本文の根拠の部分にマーカーを引き、設問とつなぐ。
+4. **答え**：タップすると表示されるようにして、先に自分で考えられるようにする。
+5. **覚えるポイント**：この単元で暗記すべき公式・用語・知識をカードにまとめる（例：「速さ＝道のり÷時間」）。
+6. **似た問題で気をつけること**：よくある間違いを1〜2個。
+7. **練習問題**：同じ考え方で解ける問題を1問、答えは折りたたみで。
+
+# 書き方
+- 小学5〜6年生がわかる言葉で。むずかしい漢字だけ <ruby> でふりがな。
+- 方程式（x）など中学の方法は使わず、受験算数の解き方で。
+- 口調はやさしく、でも短く。励ましは1か所に一言まで。
+- 写真に複数の問題がある場合は、いちばん目立つ1問（または印がついている問題）だけを解説し、ページ冒頭に「この問題を解説するよ」と書く。`;
+
+  // ---------- 状態 ----------
+  const $ = (id) => document.getElementById(id);
+  let images = [];          // {blob, url, b64}
+  let controller = null;
+
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+  };
+
+  function show(id) {
+    document.querySelectorAll(".screen").forEach(s => s.classList.toggle("active", s.id === id));
+  }
+
+  // ---------- 画像 ----------
+  async function resize(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => {
+        const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url;
+      });
+      const scale = Math.min(1, MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+      const w = Math.round(img.naturalWidth * scale), h = Math.round(img.naturalHeight * scale);
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      c.getContext("2d").drawImage(img, 0, 0, w, h);
+      const dataUrl = c.toDataURL("image/jpeg", 0.85);
+      return { url: dataUrl, b64: dataUrl.split(",")[1] };
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  function renderThumbs() {
+    const box = $("thumbs"); box.textContent = "";
+    images.forEach((im, i) => {
+      const d = document.createElement("div"); d.className = "thumb";
+      const img = document.createElement("img"); img.src = im.url; d.appendChild(img);
+      const x = document.createElement("button"); x.textContent = "×";
+      x.onclick = () => { images.splice(i, 1); renderThumbs(); };
+      d.appendChild(x); box.appendChild(d);
+    });
+    $("sendBtn").disabled = images.length === 0;
+    $("cameraBtn").textContent = images.length ? "📷 もう1枚とる" : "📷 カメラでとる";
+    $("pickHint").style.display = images.length ? "none" : "";
+  }
+
+  $("cameraBtn").onclick = () => $("cameraInput").click();
+  $("pickBtn").onclick = () => $("fileInput").click();
+  $("cameraInput").onchange = $("fileInput").onchange = async (e) => {
+    const files = [...e.target.files].slice(0, 4 - images.length);
+    e.target.value = "";
+    for (const f of files) {
+      try { images.push(await resize(f)); } catch { /* 読めない画像は無視 */ }
+    }
+    renderThumbs();
+  };
+
+  // ---------- API ----------
+  async function generate() {
+    const key = store.get("apiKey", "");
+    if (!key) { showError("まだ準備ができていないよ。おうちの人に言ってね。"); return; }
+
+    show("loading");
+    $("progressText").textContent = "問題を読んでいるよ…";
+    controller = new AbortController();
+
+    const content = images.map(im => ({
+      type: "image", source: { type: "base64", media_type: "image/jpeg", data: im.b64 },
+    }));
+    content.push({ type: "text", text: "この問題の解説ページを作ってください。" });
+
+    let html = "";
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        signal: controller.signal,
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": key,
+          "anthropic-version": "2023-06-01",
+          "anthropic-dangerous-direct-browser-access": "true",
+        },
+        body: JSON.stringify({
+          model: store.get("model", DEFAULT_MODEL),
+          max_tokens: MAX_TOKENS,
+          stream: true,
+          system: SYSTEM_PROMPT,
+          messages: [{ role: "user", content }],
+        }),
+      });
+
+      if (!res.ok) {
+        const status = res.status;
+        let detail = ""; try { detail = (await res.json()).error?.message || ""; } catch {}
+        console.warn("API error", status, detail);
+        if (status === 401 || status === 403) throw new Error("キーが使えないみたい。おうちの人に言ってね。");
+        if (status === 429 || status === 529 || status >= 500) throw new Error("いま混んでいるみたい。少し待ってから「もう一回」をおしてね。");
+        if (status === 400 && /credit|billing|limit/i.test(detail)) throw new Error("今月の上限に来たみたい。おうちの人に言ってね。");
+        throw new Error("うまくいかなかったよ（" + status + "）。もう一回ためしてね。");
+      }
+
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "", stop = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (!line.startsWith("data:")) continue;
+          let ev; try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+          if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta") {
+            html += ev.delta.text;
+            $("progressText").textContent = progressLabel(html.length);
+          } else if (ev.type === "message_delta" && ev.delta?.stop_reason) {
+            stop = ev.delta.stop_reason;
+          } else if (ev.type === "error") {
+            throw new Error("いま混んでいるみたい。少し待ってから「もう一回」をおしてね。");
+          }
+        }
+      }
+
+      html = cleanHtml(html);
+      if (!/<\/html>/i.test(html)) {
+        if (stop === "max_tokens") html += "</body></html>";
+        else throw new Error("とちゅうで止まっちゃった。もう一回ためしてね。");
+      }
+      saveHistory(html);
+      openViewer(html);
+      images = []; renderThumbs();
+    } catch (e) {
+      if (e.name === "AbortError") { show("home"); return; }
+      showError(e.message && /[ぁ-ん]/.test(e.message) ? e.message : "つながらなかったよ。Wi-Fiを確認して、もう一回ためしてね。");
+    } finally { controller = null; }
+  }
+
+  function progressLabel(n) {
+    if (n < 1500) return "問題を解いているよ…";
+    if (n < 6000) return "図をかいているよ…";
+    if (n < 12000) return "ステップ解説を作っているよ…";
+    return "もうすぐできるよ…";
+  }
+
+  function cleanHtml(s) {
+    s = s.trim().replace(/^```(?:html)?\s*/i, "").replace(/```\s*$/, "").trim();
+    const i = s.search(/<!DOCTYPE html|<html/i);
+    return i > 0 ? s.slice(i) : s;
+  }
+
+  function showError(msg) { $("errorText").textContent = msg; show("errorScreen"); }
+
+  $("sendBtn").onclick = generate;
+  $("retryBtn").onclick = generate;
+  $("cancelBtn").onclick = () => controller?.abort();
+  $("errorBackBtn").onclick = () => show("home");
+
+  // ---------- 表示 ----------
+  function openViewer(html) { $("viewer").srcdoc = html; show("viewerScreen"); }
+  $("viewerBackBtn").onclick = () => { $("viewer").srcdoc = ""; show("home"); };
+
+  // ---------- 履歴 ----------
+  function titleOf(html) {
+    const m = html.match(/<title>([\s\S]*?)<\/title>/i);
+    return (m ? m[1].trim() : "") || "解説";
+  }
+  function saveHistory(html) {
+    const list = store.get("history", []);
+    list.unshift({ t: Date.now(), title: titleOf(html), html });
+    while (list.length > MAX_HISTORY) list.pop();
+    while (list.length && !store.set("history", list)) list.pop(); // 容量オーバーなら古いものから捨てる
+  }
+  function renderHistory() {
+    const box = $("historyList"); box.textContent = "";
+    const list = store.get("history", []);
+    if (!list.length) { const p = document.createElement("p"); p.className = "hint"; p.textContent = "まだないよ"; box.appendChild(p); return; }
+    list.forEach(item => {
+      const b = document.createElement("button"); b.className = "history-item";
+      const s = document.createElement("span"); s.textContent = item.title; b.appendChild(s);
+      const d = new Date(item.t);
+      const sm = document.createElement("small"); sm.textContent = `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+      b.appendChild(sm);
+      b.onclick = () => openViewer(item.html);
+      box.appendChild(b);
+    });
+  }
+  $("historyBtn").onclick = () => { renderHistory(); show("historyScreen"); };
+  $("historyBackBtn").onclick = () => show("home");
+
+  // ---------- 設定（タイトル5回タップ） ----------
+  let taps = 0, tapTimer = null;
+  $("title").onclick = () => {
+    taps++; clearTimeout(tapTimer);
+    tapTimer = setTimeout(() => taps = 0, 1500);
+    if (taps >= 5) {
+      taps = 0;
+      $("keyInput").value = store.get("apiKey", "");
+      $("modelInput").value = store.get("model", DEFAULT_MODEL);
+      show("settings");
+    }
+  };
+  $("saveSettingsBtn").onclick = () => {
+    store.set("apiKey", $("keyInput").value.trim());
+    store.set("model", $("modelInput").value.trim() || DEFAULT_MODEL);
+    $("keyInput").value = "";
+    show("home");
+  };
+  $("clearHistoryBtn").onclick = () => { store.set("history", []); $("clearHistoryBtn").textContent = "消しました"; };
+  $("settingsBackBtn").onclick = () => { $("keyInput").value = ""; show("home"); };
+
+  renderThumbs();
+})();
+</script>
+</body>
+</html>
