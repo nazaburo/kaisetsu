@@ -87,7 +87,7 @@
 <section id="home" class="screen active">
   <header>
     <h1 id="title">📷 かいせつ</h1>
-    <span class="ver">v1.5（12/15 診断）</span>
+    <span class="ver">v1.6（12/15 診断2）</span>
     <div class="spacer"></div>
     <button class="ghost" id="historyBtn">まえの解説</button>
   </header>
@@ -245,6 +245,21 @@
 - 方程式（x）など中学の方法は使わず、受験算数の解き方で。
 - 口調はやさしく、でも短く。励ましは1か所に一言まで。
 - 写真に複数の問題がある場合は、いちばん目立つ1問（または印がついている問題）だけを解説し、ページ冒頭に「この問題を解説するよ」と書く。`;
+
+  // 止められたとき用の短いプロンプト
+  const SIMPLE_PROMPT = `中学受験の問題の写真から、わかりやすい解説ページを作ってください。
+- 出力は <!DOCTYPE html> から </html> までのHTML文書だけ。前後に文章を書かない。
+- <title> に「単元名：問題の短い説明」を入れる。
+- 構成：問題 → 考え方のポイント → 「次へ」ボタンで進むステップ解説（SVGの図つき） → タップで表示する答え → 覚えるポイント → 練習問題1問。
+- 方程式は使わず、受験算数の解き方で。やさしい言葉で、文字は大きめに。`;
+
+  // 診断用：プロンプトの一部を外した版
+  const VARIANTS = {
+    "検算メモなし": SYSTEM_PROMPT.replace(/^- <head> の直後に.*$/m, "").replace("（検算メモ）", ""),
+    "学年なし": SYSTEM_PROMPT.replace(/小学5〜6年生/g, "受験生"),
+    "JSなし": SYSTEM_PROMPT.replace("、動きはCSSとJavaScriptで作る", "、動きはCSSで作る"),
+    "短い版": SIMPLE_PROMPT,
+  };
 
   // ---------- 状態 ----------
   const $ = (id) => document.getElementById(id);
@@ -439,10 +454,8 @@
   $("previewDeleteBtn").onclick = () => { images.splice(pv.i, 1); renderThumbs(); show("home"); };
 
   // ---------- API ----------
-  const FALLBACK_MODEL = "claude-opus-5-5";
-
-  async function generate(modelOverride) {
-    if (typeof modelOverride !== "string") modelOverride = "";
+  async function generate(promptOverride) {
+    if (typeof promptOverride !== "string") promptOverride = "";
     const key = store.get("apiKey", "");
     if (!key) { showError("まだ準備ができていないよ。おうちの人に言ってね。"); return; }
 
@@ -469,10 +482,10 @@
           "anthropic-dangerous-direct-browser-access": "true",
         },
         body: JSON.stringify({
-          model: modelOverride || store.get("model", DEFAULT_MODEL),
+          model: store.get("model", DEFAULT_MODEL),
           max_tokens: MAX_TOKENS,
           stream: true,
-          system: SYSTEM_PROMPT,
+          system: promptOverride || SYSTEM_PROMPT,
           messages: [{ role: "user", content }],
         }),
       });
@@ -511,9 +524,8 @@
       }
 
       if (stop === "refusal" && !html.trim()) {
-        // 安全チェックで止まったときは、別のモデルで1回だけやり直す
-        const cur = modelOverride || store.get("model", DEFAULT_MODEL);
-        if (cur !== FALLBACK_MODEL) { try { wake?.release(); } catch {} wake = null; return await generate(FALLBACK_MODEL); }
+        // 安全チェックで止まったときは、短いプロンプトで1回だけやり直す
+        if (!promptOverride) { try { wake?.release(); } catch {} wake = null; return await generate(SIMPLE_PROMPT); }
         throw new Error("この問題はうまく解説できなかったよ。問題のところだけになるように切りとって、もう一回ためしてね。（refusal）");
       }
       html = cleanHtml(html);
@@ -636,6 +648,9 @@
     const q = "2, 5, 8, 11, … と続く数列の10番目の数は？";
     await probe("①文字だけ", { messages: [{ role: "user", content: q }] });
     await probe("②プロンプト＋文字", { system: SYSTEM_PROMPT, messages: [{ role: "user", content: q }] });
+    for (const [name, p] of Object.entries(VARIANTS)) {
+      await probe("②" + name, { system: p, messages: [{ role: "user", content: q }] });
+    }
     if (images.length) {
       const img = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: images[0].b64 } };
       await probe("③写真だけ", { messages: [{ role: "user", content: [img, { type: "text", text: "この写真に写っている問題文を書き写してください。" }] }] });
