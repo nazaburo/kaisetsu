@@ -87,7 +87,7 @@
 <section id="home" class="screen active">
   <header>
     <h1 id="title">📷 かいせつ</h1>
-    <span class="ver">v1.4（12/15 写真の拡大）</span>
+    <span class="ver">v1.5（12/15 診断）</span>
     <div class="spacer"></div>
     <button class="ghost" id="historyBtn">まえの解説</button>
   </header>
@@ -193,6 +193,10 @@
       <button class="big primary" id="saveSettingsBtn">保存</button>
       <div style="height:16px"></div>
       <button class="big secondary" id="clearHistoryBtn">履歴を全部消す</button>
+      <div style="height:16px"></div>
+      <button class="big secondary" id="diagBtn">診断（どこで止まるか調べる）</button>
+      <p class="hint">ホームで写真を1枚えらんでおくと、写真つきのテストもします。</p>
+      <pre id="diagOut" style="white-space:pre-wrap;font-size:15px;background:#f3f3f3;padding:12px;border-radius:10px;min-height:2em"></pre>
     </div>
   </main>
 </section>
@@ -606,6 +610,41 @@
   };
   $("clearHistoryBtn").onclick = () => { store.set("history", []); $("clearHistoryBtn").textContent = "消しました"; };
   $("settingsBackBtn").onclick = () => { $("keyInput").value = ""; show("home"); };
+
+  // ---------- 診断 ----------
+  async function probe(label, body) {
+    const key = store.get("apiKey", "");
+    const out = $("diagOut");
+    out.textContent += label + " … ";
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json", "x-api-key": key,
+          "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true",
+        },
+        body: JSON.stringify({ model: store.get("model", DEFAULT_MODEL), max_tokens: 200, ...body }),
+      });
+      const j = await res.json();
+      if (!res.ok) { out.textContent += `HTTP ${res.status} ${j.error?.message || ""}\n`; return; }
+      const text = (j.content || []).map(c => c.text || "").join("").replace(/\s+/g, " ").slice(0, 40);
+      out.textContent += `${j.stop_reason} 「${text}」\n`;
+    } catch (e) { out.textContent += "通信エラー " + e.message + "\n"; }
+  }
+  $("diagBtn").onclick = async () => {
+    const out = $("diagOut"); out.textContent = "モデル: " + store.get("model", DEFAULT_MODEL) + "\n";
+    const q = "2, 5, 8, 11, … と続く数列の10番目の数は？";
+    await probe("①文字だけ", { messages: [{ role: "user", content: q }] });
+    await probe("②プロンプト＋文字", { system: SYSTEM_PROMPT, messages: [{ role: "user", content: q }] });
+    if (images.length) {
+      const img = { type: "image", source: { type: "base64", media_type: "image/jpeg", data: images[0].b64 } };
+      await probe("③写真だけ", { messages: [{ role: "user", content: [img, { type: "text", text: "この写真に写っている問題文を書き写してください。" }] }] });
+      await probe("④プロンプト＋写真", { system: SYSTEM_PROMPT, messages: [{ role: "user", content: [img, { type: "text", text: "この問題の解説ページを作ってください。" }] }] });
+    } else {
+      out.textContent += "（写真がないので③④はスキップ）\n";
+    }
+    out.textContent += "おわり";
+  };
 
   renderThumbs();
 })();
