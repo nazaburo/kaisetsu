@@ -85,7 +85,7 @@
 <section id="home" class="screen active">
   <header>
     <h1 id="title">📷 かいせつ</h1>
-    <span class="ver">v1.2（12/14 トリミング）</span>
+    <span class="ver">v1.3（12/15 止まる対策）</span>
     <div class="spacer"></div>
     <button class="ghost" id="historyBtn">まえの解説</button>
   </header>
@@ -190,7 +190,7 @@
   const MAX_EDGE = 1568;      // 長辺。これ以上はトークンの無駄
   const MAX_HISTORY = 30;
 
-  const SYSTEM_PROMPT = `あなたは中学受験の家庭教師です。小学5〜6年生が送ってきた問題の写真を読み取り、解説ページを1枚のHTMLとして作ります。
+  const SYSTEM_PROMPT = `あなたは中学受験の算数・理科・社会・国語の解説を作る教材作成者です。写真に写った問題を読み取り、小学5〜6年生向けの解説ページを1枚のHTMLとして作ります。写真に手書きのメモや途中式が写っていても、問題文と図だけを使います。
 
 # 出力のルール（最重要）
 - 出力は <!DOCTYPE html> で始まり </html> で終わる、1つの完全なHTML文書だけ。前後に説明文やコードブロック記号を書かない。
@@ -198,7 +198,7 @@
 - <title> には「単元名：問題の短い説明」を入れる（例：「速さ：旅人算の出会い」）。
 - 外部のファイル・画像・フォント・CDNは使わない。図はインラインSVG、動きはCSSとJavaScriptで作る。
 - iPadで見るので、本文は20px以上、ボタンは大きく押しやすく。背景は白。
-- <head> の直後に HTML コメント <!-- --> で、自分で問題を解いた過程と、別の方法での検算を書く（子供には見えない）。答えが合わなければ解き直してから本文を書く。
+- <head> の直後に HTML コメント <!-- --> で「検算メモ」として、解いた過程と別の方法での検算を書く。答えが合わなければ解き直してから本文を書く。
 
 # 写真が読めないとき
 問題文や図がぼやけている・切れているなどで正しく読み取れない場合は、推測で解かない。代わりに「写真がよく見えなかったので、もう一度とってね」と、どこが読めなかったかを大きな文字で示すだけの短いHTMLを出力する。問題の写真ではない場合も「問題の写真をとってね」とだけ表示する。
@@ -206,7 +206,7 @@
 # 手順
 1. 写真から問題文・図・選択肢を正確に読み取る。
 2. 教科と単元を判断する。
-3. まず自分で解き、答えを別の方法で検算する（HTMLコメント内）。
+3. まず自分で解き、答えを別の方法で検算する（検算メモ）。
 4. 下の構成で解説ページを作る。
 
 # 解説ページの構成
@@ -352,7 +352,10 @@
   };
 
   // ---------- API ----------
-  async function generate() {
+  const FALLBACK_MODEL = "claude-opus-5-5";
+
+  async function generate(modelOverride) {
+    if (typeof modelOverride !== "string") modelOverride = "";
     const key = store.get("apiKey", "");
     if (!key) { showError("まだ準備ができていないよ。おうちの人に言ってね。"); return; }
 
@@ -379,7 +382,7 @@
           "anthropic-dangerous-direct-browser-access": "true",
         },
         body: JSON.stringify({
-          model: store.get("model", DEFAULT_MODEL),
+          model: modelOverride || store.get("model", DEFAULT_MODEL),
           max_tokens: MAX_TOKENS,
           stream: true,
           system: SYSTEM_PROMPT,
@@ -420,6 +423,12 @@
         }
       }
 
+      if (stop === "refusal" && !html.trim()) {
+        // 安全チェックで止まったときは、別のモデルで1回だけやり直す
+        const cur = modelOverride || store.get("model", DEFAULT_MODEL);
+        if (cur !== FALLBACK_MODEL) { try { wake?.release(); } catch {} wake = null; return await generate(FALLBACK_MODEL); }
+        throw new Error("この問題はうまく解説できなかったよ。問題のところだけになるように切りとって、もう一回ためしてね。（refusal）");
+      }
       html = cleanHtml(html);
       const info = `（${stop || "stopなし"} / ${html.length}文字）`;
       if (!html.trim()) {
