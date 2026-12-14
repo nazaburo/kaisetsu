@@ -258,6 +258,8 @@
     show("loading");
     $("progressText").textContent = "問題を読んでいるよ…";
     controller = new AbortController();
+    let wake = null;
+    try { wake = await navigator.wakeLock?.request("screen"); } catch {} // 生成中に画面が消えないように
 
     const content = images.map(im => ({
       type: "image", source: { type: "base64", media_type: "image/jpeg", data: im.b64 },
@@ -318,9 +320,17 @@
       }
 
       html = cleanHtml(html);
-      if (!/<\/html>/i.test(html)) {
-        if (stop === "max_tokens") html += "</body></html>";
-        else throw new Error("とちゅうで止まっちゃった。もう一回ためしてね。");
+      const info = `（${stop || "stopなし"} / ${html.length}文字）`;
+      if (!html.trim()) {
+        throw new Error("とちゅうで止まっちゃった。もう一回ためしてね。" + info);
+      }
+      if (!/<html|<body|<div|<h1|<p/i.test(html)) {
+        // HTMLでなく文章だけ返ってきたときは、そのまま表示する
+        const esc = html.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+        html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>解説</title></head><body style="font-size:22px;line-height:1.8;padding:24px;white-space:pre-wrap">${esc}</body></html>`;
+      } else if (!/<\/html>/i.test(html)) {
+        // 最後まで来ていなくても、できたところまで表示する
+        html += `<p style="color:#c0392b;font-size:18px">（ここで止まりました ${info}）</p></body></html>`;
       }
       saveHistory(html);
       openViewer(html);
@@ -328,7 +338,7 @@
     } catch (e) {
       if (e.name === "AbortError") { show("home"); return; }
       showError(e.message && /[ぁ-ん]/.test(e.message) ? e.message : "つながらなかったよ。Wi-Fiを確認して、もう一回ためしてね。");
-    } finally { controller = null; }
+    } finally { controller = null; try { wake?.release(); } catch {} }
   }
 
   function progressLabel(n) {
