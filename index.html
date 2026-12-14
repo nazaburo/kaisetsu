@@ -87,7 +87,7 @@
 <section id="home" class="screen active">
   <header>
     <h1 id="title">📷 かいせつ</h1>
-    <span class="ver">v1.6（12/15 診断2）</span>
+    <span class="ver">v1.7（12/15 回転）</span>
     <div class="spacer"></div>
     <button class="ghost" id="historyBtn">まえの解説</button>
   </header>
@@ -121,6 +121,7 @@
     <p class="hint">白いまるを動かして、問題のところだけをかこんでね</p>
     <div class="row">
       <button class="big secondary" id="cropCancelBtn">とりなおす</button>
+      <button class="big secondary" id="cropRotateBtn">↻ 回転</button>
       <button class="big primary" id="cropOkBtn">これでOK</button>
     </div>
   </div>
@@ -329,9 +330,14 @@
     const file = cropQueue.shift();
     if (!file) { cropping = null; renderThumbs(); show("home"); return; }
     try { cropping = await loadImage(file); } catch { nextCrop(); return; }
+    await showCropImage();
+  }
+
+  async function showCropImage() {
     const el = $("cropImg");
     el.src = cropping.url;
     show("cropScreen");
+    await new Promise(r => { if (el.complete && el.naturalWidth) r(); else el.onload = () => r(); });
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const W = el.clientWidth, H = el.clientHeight;
     box = { x: W * 0.05, y: H * 0.05, w: W * 0.9, h: H * 0.9 };
@@ -377,11 +383,26 @@
     const el = $("cropImg"), img = cropping.img;
     const k = img.naturalWidth / el.clientWidth;
     images.push(cropToJpeg(img, box.x * k, box.y * k, box.w * k, box.h * k));
-    URL.revokeObjectURL(cropping.url);
+    if (cropping.url.startsWith("blob:")) URL.revokeObjectURL(cropping.url);
     nextCrop();
   };
+  // 右に90度回転（大きすぎる写真は長辺3000pxに縮めてから回す）
+  $("cropRotateBtn").onclick = async () => {
+    const src = cropping.img;
+    const k = Math.min(1, 3000 / Math.max(src.naturalWidth, src.naturalHeight));
+    const w = Math.round(src.naturalWidth * k), h = Math.round(src.naturalHeight * k);
+    const c = document.createElement("canvas"); c.width = h; c.height = w;
+    const g = c.getContext("2d");
+    g.translate(h, 0); g.rotate(Math.PI / 2); g.drawImage(src, 0, 0, w, h);
+    const url = c.toDataURL("image/jpeg", 0.92);
+    const img = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.src = url; });
+    if (cropping.url.startsWith("blob:")) URL.revokeObjectURL(cropping.url);
+    cropping = { img, url };
+    await showCropImage();
+  };
+
   $("cropCancelBtn").onclick = () => {
-    URL.revokeObjectURL(cropping.url);
+    if (cropping.url.startsWith("blob:")) URL.revokeObjectURL(cropping.url);
     nextCrop();
   };
 
